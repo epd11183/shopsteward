@@ -21,7 +21,9 @@ from shopsteward.pipeline.ops.models import (
     BriefAction,
     BriefAutonomy,
     BriefCaption,
+    BriefChannelResult,
     BriefLadderRow,
+    BriefMetricSum,
     BriefPin,
     BriefProposal,
     BriefQueued,
@@ -50,6 +52,16 @@ from shopsteward.pipeline.ops.tiers import effective_tier, effective_tier_for
 # history.
 _DONE_REFUSED_WINDOW_DAYS = 7
 _BUFFER_METRIC_KEYS = ("impressions", "saves", "reactions")
+# ponytail: fixed 30-day CHANNEL RESULTS window, not a config knob -- add one
+# under cfg.windows if the operator wants a different horizon.
+_CHANNEL_RESULTS_WINDOW_DAYS = 30
+# channel -> its click metric key (snake_case of the service's label); Instagram
+# reports no clicks at all.
+_CLICK_KEYS: dict[str, str | None] = {
+    "pinterest": "pin_clicks",
+    "facebook": "clicks",
+    "instagram": None,
+}
 
 
 def _proposed_by_action_id(conn: sqlite3.Connection, user_id: int) -> dict[str, ProposedAction]:
@@ -425,6 +437,39 @@ def _social_queue(
     )
 
 
+def channel_results(observed: dict[str, dict], as_of: date) -> list[BriefChannelResult]:
+    """PURE: per channel, sent posts in the last 30 days. A metric key absent
+    from a post is "not reported", never 0 (design §6): a sum exists only if
+    some post reported the key. Eng. Rate is deliberately not summed."""
+    out: dict[str, BriefChannelResult] = {}
+    for p in observed.values():
+        if p.get("status") != "sent" or not _within_window(
+            p.get("sent_at"), as_of, _CHANNEL_RESULTS_WINDOW_DAYS
+        ):
+            continue
+        channel = str(p.get("channel"))
+        r = out.setdefault(
+            channel,
+            BriefChannelResult(
+                channel=channel,
+                clicks=BriefMetricSum() if _CLICK_KEYS.get(channel, "clicks") else None,
+            ),
+        )
+        if p.get("action_id") is None:
+            r.posts_other += 1
+        else:
+            r.posts_ours += 1
+        metrics = p.get("metrics") or {}
+        click_key = _CLICK_KEYS.get(channel, "clicks")
+        # Instagram reports Views where the others report Impressions.
+        seen_key = "views" if channel == "instagram" else "impressions"
+        for acc, key in ((r.impressions, seen_key), (r.clicks, click_key), (r.saves, "saves")):
+            if acc is not None and key in metrics:
+                acc.total = (acc.total or 0.0) + float(metrics[key])
+                acc.reported += 1
+    return [out[c] for c in sorted(out)]
+
+
 def _autonomy_section(
     conn: sqlite3.Connection, user_id: int, cfg: OpsConfig, as_of: date
 ) -> BriefAutonomy:
@@ -495,6 +540,11 @@ def generate_brief(
     )
 
     social_queue = _social_queue(conn, user_id, cfg, as_of) if sections.social_queue else None
+    results = (
+        channel_results(cadence.latest_observed(conn, user_id), as_of)
+        if sections.social_queue
+        else []
+    )
     scorecard = build_scorecard(conn, user_id, cfg, as_of) if sections.scorecard else None
     outcome_list = outcomes.action_outcomes(conn, user_id, cfg, as_of) if sections.outcomes else []
     rollup_days = cfg.outcomes.rollup_window_days
@@ -522,6 +572,7 @@ def generate_brief(
         pin_drafts=pin_drafts,
         pin_experiments=pin_experiments,
         social_queue=social_queue,
+        channel_results=results,
         scorecard=scorecard,
         outcome_rollups=[
             r for n in cfg.outcomes.windows_days for r in outcomes.rollup(outcome_list, n)
@@ -626,6 +677,12 @@ def _render_outcomes(brief: Brief) -> list[str]:
     return lines
 
 
+def _metric_text(label: str, m: BriefMetricSum, n_posts: int) -> str:
+    if m.total is None:
+        return f"{label} not reported"
+    return f"{label} {m.total:,.0f} ({m.reported} of {n_posts} posts reported)"
+
+
 def render_text(brief: Brief) -> str:
     lines = [f"ShopSteward -- {brief.generated_at.isoformat()}"]
 
@@ -690,6 +747,30 @@ def render_text(brief: Brief) -> str:
             lines.append(
                 f"  [{q.channel}] listing {q.listing_id} -- due {q.due_at}, undo until "
                 f"{q.undo_until} (ops undo {q.action_id}){note}"
+            )
+
+    if brief.channel_results:
+        lines.append("")
+        lines.append(
+            f"CHANNEL RESULTS (last {_CHANNEL_RESULTS_WINDOW_DAYS} days, sent posts; "
+            "a metric a post did not report is not counted as 0)"
+        )
+        for r in brief.channel_results:
+            n = r.posts_ours + r.posts_other
+            parts = [
+                _metric_text(label, m, n)
+                for label, m in (
+                    ("views" if r.channel == "instagram" else "impressions", r.impressions),
+                    ("clicks", r.clicks),
+                )
+                if m is not None
+            ]
+            if r.clicks is None:
+                parts.append("clicks not reported by Instagram")
+            parts.append(_metric_text("saves", r.saves, n))
+            lines.append(
+                f"  {r.channel}: {n} posts ({r.posts_ours} ours, {r.posts_other} other) -- "
+                + ", ".join(parts)
             )
 
     if brief.caption_drafts:
