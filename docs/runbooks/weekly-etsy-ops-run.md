@@ -146,6 +146,13 @@ the photo by a vision model. A pass publishes it ($0.20, counted in the cap).
   listings (a contact sheet of new candidates beside the live listings'
   first images) and move any duplicate to `candidates_excluded`. The built-in
   pHash dedupe misses the shop's older listings.
+- **Place names** (when the Lightroom tools respond): for each auto-published
+  listing whose title has no place name, find its original in Lightroom by base
+  name and read GPS and IPTC location (`get_photo_metadata`). Only where that
+  metadata confirms a place (e.g. Yellowstone, Grand Teton, Mount Moran), add it
+  to the title and 1-2 tags with `ops edit-listing`. Never guess a location from
+  the photo alone. If the plugin reports "another bridge may hold the client
+  slot", ask the operator (prompt) before stopping any other session's bridge.
 - **Report the supply**: the number of candidates left (files in the folder
   that are not yet listed). Under 10, say so first in the report so the
   operator exports more.
@@ -194,6 +201,15 @@ double posts. Read-only Buffer lookups are fine.
 
 ## Report
 
+**Anything that needs the operator is a prompt, never prose** (operator,
+2026-11-28). After the report, ask every open item with the AskUserQuestion
+tool: one self-contained question per item (what it is, why it matters, a
+recommended option first), batched up to 4 per prompt. That covers NEEDS YOU
+entries, gate failures you couldn't fix, a candidate shortfall, `failed`
+candidate files, a missed Lightroom export, and any information you need from
+the operator. The report itself lists facts only: no "waiting on you" lines.
+If nothing needs the operator, ask nothing.
+
 End with a short report:
 - what executed, with undo IDs;
 - new listings published this run (IDs and titles) and any gate failures
@@ -204,4 +220,4 @@ End with a short report:
 - social posts queued this run (channel, listing, due time) and any SOCIAL
   QUEUE UNRESOLVED/ERROR items;
 - anything that failed;
-- one recommended next action.
+- one recommended next action (if it needs the operator, it goes in the prompt).
