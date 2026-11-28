@@ -938,6 +938,22 @@ class BriefSocialQueue(BaseModel):
     errors: list[str] = Field(default_factory=list)  # Buffer posts in error status, never retried
 
 
+class BriefMetricSum(BaseModel):
+    """total is None when no post reported the key (absent != 0, design §6)."""
+
+    total: float | None = None
+    reported: int = 0  # posts that reported this key
+
+
+class BriefChannelResult(BaseModel):
+    channel: str
+    posts_ours: int = 0  # action_id set
+    posts_other: int = 0  # posted outside ShopSteward
+    impressions: BriefMetricSum = Field(default_factory=BriefMetricSum)
+    clicks: BriefMetricSum | None = None  # None: the service never reports clicks (Instagram)
+    saves: BriefMetricSum = Field(default_factory=BriefMetricSum)
+
+
 class BriefAutonomy(BaseModel):
     enabled: bool
     halted: bool
@@ -982,6 +998,8 @@ class Brief(BaseModel):
     pin_experiments: list[PinExperimentResult] = Field(default_factory=list)
     # S8 (Buffer design §6/§12): None iff brief_sections.social_queue is off.
     social_queue: BriefSocialQueue | None = None
+    # CHANNEL RESULTS (last 30 days); empty iff brief_sections.social_queue is off.
+    channel_results: list[BriefChannelResult] = Field(default_factory=list)
     # THE NUMBERS (contribution-profit scorecard); None iff brief_sections.scorecard is off.
     scorecard: Scorecard | None = None
     # OUTCOMES (per-action before/after readout); empty iff brief_sections.outcomes is off.

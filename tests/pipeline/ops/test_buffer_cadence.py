@@ -195,7 +195,7 @@ def test_per_run_overrides_ship_in_defaults():
     cfg = ops_config.load_ops_config()
     assert cfg.autonomy.planner_max_per_run_overrides == {
         "social.caption_draft": 2,
-        "social.pinterest_post": 2,
+        "social.pinterest_post": 7,
     }
 
 
