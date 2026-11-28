@@ -194,6 +194,15 @@ double posts. Read-only Buffer lookups are fine.
 
 ## Report
 
+**Anything that needs the operator is a prompt, never prose** (operator,
+2026-11-28). After the report, ask every open item with the AskUserQuestion
+tool: one self-contained question per item (what it is, why it matters, a
+recommended option first), batched up to 4 per prompt. That covers NEEDS YOU
+entries, gate failures you couldn't fix, a candidate shortfall, `failed`
+candidate files, a missed Lightroom export, and any information you need from
+the operator. The report itself lists facts only: no "waiting on you" lines.
+If nothing needs the operator, ask nothing.
+
 End with a short report:
 - what executed, with undo IDs;
 - new listings published this run (IDs and titles) and any gate failures
@@ -204,4 +213,4 @@ End with a short report:
 - social posts queued this run (channel, listing, due time) and any SOCIAL
   QUEUE UNRESOLVED/ERROR items;
 - anything that failed;
-- one recommended next action.
+- one recommended next action (if it needs the operator, it goes in the prompt).
