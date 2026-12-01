@@ -53,7 +53,9 @@ on the command itself to act on the real shop.
      dead-listing window;
    - `gapfill_reprint` is AUTO (2026-11-27): at most 1 new physical POD reprint
      a week, published only if the physical read-back gate passes. A gate
-     failure stays a draft under NEEDS YOU; "check the Gelato dashboard for
+     failure stays a draft under NEEDS YOU (once fixed, `listings publish
+     --listing-id <id> --live` re-runs the physical gate for a POD draft);
+     "check the Gelato dashboard for
      draft X" means a create attempt's outcome is unknown: never re-run it, report
      it;
 4. `scripts/ops.sh ops brief`. Its sections are NEEDS YOU, DONE, REFUSED
