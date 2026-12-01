@@ -136,3 +136,67 @@ def test_refuses_when_autonomy_is_halted(env, monkeypatch):
     result = runner.invoke(app, ["listings", "publish", "--draft-id", draft_id, "--live"])
     assert result.exit_code == 1 and "halted" in result.output
     assert _publishes(adapter) == 0
+
+
+def test_pod_draft_uses_the_physical_gate_and_turns_auto_renew_off(env, monkeypatch):
+    """A POD draft must never be judged by the digital gate (5 files, 7 images,
+    "(Digital Download)" title): it can never pass that. It gets gapfill's
+    physical gate instead, after auto-renew is switched off."""
+    conn, adapter, draft_id = env
+    monkeypatch.setattr("shopsteward.pipeline.listings.cli._is_pod", lambda fmt: True)
+    monkeypatch.setattr(
+        "shopsteward.pipeline.listings.readback.run_readback",
+        lambda *a, **kw: pytest.fail("digital gate used for a POD draft"),
+    )
+    seen = {}
+
+    def physical(conn_, user_id, draft_id_, **kw):
+        seen.update(kw)
+        return ReadbackResult(draft_id=draft_id_, ok=True, problems=[])
+
+    monkeypatch.setattr("shopsteward.pipeline.listings.readback.run_physical_readback", physical)
+    monkeypatch.setattr(
+        "shopsteward.pipeline.listings.cli._build_live_etsy_read_adapter", lambda: "READ"
+    )
+    monkeypatch.setattr(
+        "shopsteward.pipeline.listings.pod.config.get_pod_config", lambda conn_, uid: "PODCFG"
+    )
+    dry = runner.invoke(app, ["listings", "publish", "--draft-id", draft_id])
+    assert dry.exit_code == 0 and "physical read-back gate" in dry.output
+    result = runner.invoke(app, ["listings", "publish", "--draft-id", draft_id, "--live"])
+    assert result.exit_code == 0, result.output
+    assert seen["read_adapter"] == "READ" and seen["pod_cfg"] == "PODCFG"
+    assert _publishes(adapter) == 1
+
+
+def test_pod_draft_physical_gate_failure_does_not_publish(env, monkeypatch):
+    conn, adapter, draft_id = env
+    monkeypatch.setattr("shopsteward.pipeline.listings.cli._is_pod", lambda fmt: True)
+    monkeypatch.setattr(
+        "shopsteward.pipeline.listings.readback.run_physical_readback",
+        lambda conn_, user_id, draft_id_, **kw: ReadbackResult(
+            draft_id=draft_id_, ok=False, problems=["no production partner declared"]
+        ),
+    )
+    monkeypatch.setattr(
+        "shopsteward.pipeline.listings.cli._build_live_etsy_read_adapter", lambda: "READ"
+    )
+    monkeypatch.setattr(
+        "shopsteward.pipeline.listings.pod.config.get_pod_config", lambda conn_, uid: "PODCFG"
+    )
+    result = runner.invoke(app, ["listings", "publish", "--draft-id", draft_id, "--live"])
+    assert result.exit_code == 1
+    assert "no production partner" in result.output
+    assert _publishes(adapter) == 0
+
+
+def test_digital_draft_still_uses_the_digital_gate(env, monkeypatch):
+    conn, adapter, draft_id = env
+    _gate(monkeypatch, True)
+    monkeypatch.setattr(
+        "shopsteward.pipeline.listings.readback.run_physical_readback",
+        lambda *a, **kw: pytest.fail("physical gate used for a digital draft"),
+    )
+    result = runner.invoke(app, ["listings", "publish", "--draft-id", draft_id, "--live"])
+    assert result.exit_code == 0, result.output
+    assert _publishes(adapter) == 1

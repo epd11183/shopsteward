@@ -632,9 +632,11 @@ def publish_cmd(
         bool, typer.Option("--live", help="Run the read-back gate and publish for real")
     ] = False,
 ) -> None:
-    """Publish a pushed draft behind the read-back gate (the same gate
-    `listing.catalog_expand` uses). Without --live: dry run, never publishes.
-    Exits non-zero if the gate or the publish fails."""
+    """Publish a pushed draft behind the read-back gate. A digital draft gets
+    the gate `listing.catalog_expand` uses; a POD draft (acrylic, poster,
+    canvas, canvas_portrait) gets the physical gate `listing.gapfill_reprint`
+    uses, after turning auto-renew off the same way. Without --live: dry run,
+    never publishes. Exits non-zero if the gate or the publish fails."""
     import json
 
     from shopsteward.core.db import connect, migrate
@@ -685,10 +687,17 @@ def publish_cmd(
             gate3.check_publishable(conn, DEFAULT_USER_ID, draft_id)
         except ValueError as exc:
             raise _fail(str(exc)) from exc
+        fmt_row = conn.execute(
+            "SELECT format FROM proj_listing_drafts WHERE user_id=? AND draft_id=?",
+            (DEFAULT_USER_ID, draft_id),
+        ).fetchone()
+        fmt = fmt_row["format"] if fmt_row is not None else None
+        kind = "physical" if _is_pod(fmt) else "digital"
         if not live:
             typer.echo(
-                f"dry run: draft {draft_id} is publishable; --live would run the read-back "
-                "gate and publish only on a pass. Nothing published."
+                f"dry run: draft {draft_id} ({fmt or 'unknown format'}) is publishable; "
+                f"--live would run the {kind} read-back gate and publish only on a pass. "
+                "Nothing published."
             )
             return
 
@@ -715,14 +724,17 @@ def publish_cmd(
             )
 
         adapter = build_etsy_write_adapter(live=True)
-        gate = run_readback(
-            conn,
-            DEFAULT_USER_ID,
-            draft_id,
-            adapter=adapter,
-            checker=build_copy_checker(profile, True),
-            model=profile.vision.copy_check_model,
-        )
+        if _is_pod(fmt):
+            gate = _physical_gate(conn, DEFAULT_USER_ID, draft_id, adapter, profile)
+        else:
+            gate = run_readback(
+                conn,
+                DEFAULT_USER_ID,
+                draft_id,
+                adapter=adapter,
+                checker=build_copy_checker(profile, True),
+                model=profile.vision.copy_check_model,
+            )
         if not gate.ok:
             typer.secho(f"read-back gate FAILED for {draft_id}; not published:", fg="red")
             for problem in gate.problems:
@@ -734,6 +746,46 @@ def publish_cmd(
         typer.echo(f"published {draft_id} (etsy listing {card.etsy_listing_id}).")
     finally:
         conn.close()
+
+
+_POD_PUBLISH_FORMATS = ("acrylic", "poster", "canvas", "canvas_portrait")
+
+
+def _is_pod(fmt: str | None) -> bool:
+    return fmt in _POD_PUBLISH_FORMATS
+
+
+def _physical_gate(conn, user_id, draft_id, adapter, profile):
+    """The POD pre-publish gate, wired the way `listing.gapfill_reprint`'s
+    steps 5-6 wire it: auto-renew off first (the gate re-reads it, so a failed
+    write fails the gate), then `run_physical_readback` with a fresh live read
+    adapter and the stored POD config."""
+    import contextlib
+
+    from shopsteward.adapters.etsy.interface import EtsyWriteError
+    from shopsteward.adapters.etsy.models import EtsyListingUpdate
+    from shopsteward.pipeline.listings.pod import config as pod_config
+    from shopsteward.pipeline.listings.readback import run_physical_readback
+    from shopsteward.pipeline.vision_factory import build_copy_checker
+
+    row = conn.execute(
+        "SELECT etsy_listing_id FROM proj_listing_drafts WHERE user_id=? AND draft_id=?",
+        (user_id, draft_id),
+    ).fetchone()
+    listing_id = int(row["etsy_listing_id"])
+    with contextlib.suppress(EtsyWriteError):
+        if adapter.get_listing(listing_id).should_auto_renew:
+            adapter.update_listing(listing_id, EtsyListingUpdate(should_auto_renew=False))
+    return run_physical_readback(
+        conn,
+        user_id,
+        draft_id,
+        adapter=adapter,
+        read_adapter=_build_live_etsy_read_adapter(),
+        checker=build_copy_checker(profile, True),
+        model=profile.vision.copy_check_model,
+        pod_cfg=pod_config.get_pod_config(conn, user_id),
+    )
 
 
 def _build_live_etsy_read_adapter() -> "LiveEtsyAdapter":
